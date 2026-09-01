@@ -1,17 +1,9 @@
-// Handles image resizing (downscaling if over 1 MB),
-// //pure Go WebP conversion using [github.com/chai2010/webp]//
-// (https://github.com/chai2010/webp), extension/size checks, and //
-// R2 pipeline execution.
-// Contains core domain logic — validates file size/extension,
-//
-//	resizes oversized images(if its over 1mb), //
-//
-// encodes images into WebP, and orchestrates R2 uploads and DB records.
 package services
 
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -33,9 +25,9 @@ import (
 )
 
 const (
-	MaxPictureDocSize = 2 * 1024 * 1024  // 2MB
-	MaxVideoSize      = 20 * 1024 * 1024 // 20MB
-	ResizeThreshold   = 1 * 1024 * 1024  // 1MB
+	MaxPictureDocSize = 2 * 1024 * 1024  // 2MB limit
+	MaxVideoSize      = 20 * 1024 * 1024 // 20MB limit
+	ResizeThreshold   = 1 * 1024 * 1024  // 1MB resize boundary
 )
 
 type FileService struct {
@@ -49,7 +41,7 @@ func NewFileService(repo *repository.FileRepository, r2 *R2Service) *FileService
 
 func (s *FileService) ProcessAndUpload(ctx context.Context, shopID string, fileHeader *multipart.FileHeader) (*models.File, error) {
 	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
-	category, contentType, err := s.categorizeAndValidate(ext, fileHeader.Size)
+	category, mimeType, err := s.categorizeAndValidate(ext, fileHeader.Size)
 	if err != nil {
 		return nil, err
 	}
@@ -66,37 +58,45 @@ func (s *FileService) ProcessAndUpload(ctx context.Context, shopID string, fileH
 	}
 
 	uniqueID := uuid.New().String()
-	finalFilename := uniqueID + ext
+	storageKey := uniqueID + ext
 
 	if category == models.CategoryPicture {
 		processedBytes, err := s.compressAndConvertToWebP(fileBytes)
 		if err == nil {
 			fileBytes = processedBytes
-			contentType = "image/webp"
-			finalFilename = uniqueID + ".webp"
+			mimeType = "image/webp"
+			storageKey = uniqueID + ".webp"
 		}
 	}
 
-	publicURL, err := s.r2.UploadFile(ctx, finalFilename, fileBytes, contentType)
+	publicURL, err := s.r2.UploadFile(ctx, storageKey, fileBytes, mimeType)
 	if err != nil {
 		return nil, err
 	}
 
-	fileSizeMB := float64(len(fileBytes)) / (1024 * 1024)
+	meta := models.FileMetadata{
+		StorageKey: storageKey,
+		SizeBytes:  int64(len(fileBytes)),
+		Extension:  filepath.Ext(storageKey),
+	}
+	metaJSON, _ := json.Marshal(meta)
+
+	now := time.Now().UTC()
 	record := &models.File{
-		ID:            uniqueID,
-		ShopID:        shopID,
-		FileType:      category,
-		OriginalName:  fileHeader.Filename,
-		FilePath:      publicURL,
-		StorageKey:    finalFilename,
-		FileSizeMB:    fileSizeMB,
-		FileSizeBytes: int64(len(fileBytes)),
-		CreatedAt:     time.Now().UTC(),
+		ID:           uniqueID,
+		ShopID:       shopID,
+		FileType:     category,
+		OriginalName: fileHeader.Filename,
+		FilePath:     publicURL,
+		FileSize:     float64(len(fileBytes)) / (1024 * 1024),
+		MimeType:     mimeType,
+		Metadata:     string(metaJSON),
+		CreatedAt:    now,
+		UpdatedAt:    now,
 	}
 
 	if err := s.repo.Save(ctx, record); err != nil {
-		_ = s.r2.DeleteFile(ctx, finalFilename) // Rollback upload on DB failure
+		_ = s.r2.DeleteFile(ctx, storageKey) // Rollback upload
 		return nil, err
 	}
 
@@ -109,7 +109,15 @@ func (s *FileService) Delete(ctx context.Context, id, shopID string) error {
 		return err
 	}
 
-	if err := s.r2.DeleteFile(ctx, record.StorageKey); err != nil {
+	var meta models.FileMetadata
+	_ = json.Unmarshal([]byte(record.Metadata), &meta)
+
+	keyToDelete := meta.StorageKey
+	if keyToDelete == "" {
+		keyToDelete = filepath.Base(record.FilePath)
+	}
+
+	if err := s.r2.DeleteFile(ctx, keyToDelete); err != nil {
 		return fmt.Errorf("failed to delete from R2: %w", err)
 	}
 
@@ -168,7 +176,6 @@ func (s *FileService) compressAndConvertToWebP(data []byte) ([]byte, error) {
 		return nil, err
 	}
 
-	// Resize dimensions down by 50% if raw upload exceeds 1MB
 	if len(data) > ResizeThreshold {
 		bounds := img.Bounds()
 		newWidth := bounds.Dx() / 2
@@ -181,10 +188,7 @@ func (s *FileService) compressAndConvertToWebP(data []byte) ([]byte, error) {
 	}
 
 	var buf bytes.Buffer
-	options := &webp.Options{
-		Lossless: false,
-		Quality:  80,
-	}
+	options := &webp.Options{Lossless: false, Quality: 80}
 	if err := webp.Encode(&buf, img, options); err != nil {
 		return nil, err
 	}

@@ -1,0 +1,13 @@
+services:
+  file-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: disqav-file-service
+    restart: unless-stopped
+    ports:
+      - "8085:8080" # <--- Maps host port 8085 to container's 8080
+    env_file:
+      - .env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

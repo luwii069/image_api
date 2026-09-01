@@ -10,6 +10,7 @@ import (
 	"github.com/joho/godotenv"
 
 	"file-service/handlers"
+	"file-service/migrations"
 	"file-service/repository"
 	"file-service/routers"
 	"file-service/services"
@@ -29,6 +30,10 @@ func main() {
 		log.Fatalf("Database ping failed: %v", err)
 	}
 
+	if err := migrations.RunMigrations(db); err != nil {
+		log.Fatalf("Migration execution failed: %v", err)
+	}
+
 	r2Service, err := services.NewR2Service()
 	if err != nil {
 		log.Fatalf("R2 initialization failed: %v", err)
@@ -45,7 +50,7 @@ func main() {
 		port = "8080"
 	}
 
-	log.Printf("Server listening on port %s", port)
+	log.Printf("File service starting on port %s", port)
 	if err := engine.Run(fmt.Sprintf(":%s", port)); err != nil {
 		log.Fatalf("Server startup failed: %v", err)
 	}

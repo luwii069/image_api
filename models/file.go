@@ -13,20 +13,27 @@ const (
 )
 
 type File struct {
-	ID            string       `json:"id" db:"id"`
-	ShopID        string       `json:"shop_id" db:"shop_id"`
-	FileType      FileCategory `json:"file_type" db:"file_type"`
-	OriginalName  string       `json:"original_name" db:"original_name"`
-	FilePath      string       `json:"file_path" db:"file_path"`
-	StorageKey    string       `json:"storage_key" db:"storage_key"` // R2 internal object key
-	FileSizeMB    float64      `json:"file_size" db:"file_size"`
-	FileSizeBytes int64        `json:"file_size_bytes" db:"file_size_bytes"`
-	CreatedAt     time.Time    `json:"created_at" db:"created_at"`
+	ID           string       `json:"id" db:"id"`
+	ShopID       string       `json:"shop_id" db:"shop_id"`
+	FileType     FileCategory `json:"file_type" db:"file_type"`
+	OriginalName string       `json:"original_name" db:"original_name"`
+	FilePath     string       `json:"file_path" db:"file_path"`
+	FileSize     float64      `json:"file_size" db:"file_size"`
+	MimeType     string       `json:"mime_type" db:"mime_type"`
+	Metadata     string       `json:"metadata" db:"metadata"` // Raw JSON string
+	CreatedAt    time.Time    `json:"created_at" db:"created_at"`
+	UpdatedAt    time.Time    `json:"updated_at" db:"updated_at"`
+}
+
+type FileMetadata struct {
+	StorageKey string `json:"storage_key"`
+	SizeBytes  int64  `json:"size_bytes"`
+	Extension  string `json:"extension"`
 }
 
 type StorageUsageResponse struct {
-	ShopID       string  `json:"shop_id"`
-	TotalBytes   int64   `json:"total_bytes"`
-	TotalMB      float64 `json:"total_mb"`
-	TotalFiles   int64   `json:"total_files"`
+	ShopID     string  `json:"shop_id"`
+	TotalBytes int64   `json:"total_bytes"`
+	TotalMB    float64 `json:"total_mb"`
+	TotalFiles int64   `json:"total_files"`
 }
